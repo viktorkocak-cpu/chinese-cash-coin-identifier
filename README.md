@@ -41,7 +41,8 @@ Design choices:
 - **Structured output through tool use**, so every reading has the same schema.
 - **The pipeline says what's missing.** If the top candidates differ only in size, the answer asks for the
   diameter instead of guessing.
-- **Cost:** one model call per identification, a second one only when candidates tie.
+- **Cost:** one model call per identification, one or two more only when candidates tie. Runs on free tiers
+  (Gemini, OpenRouter) or on Claude.
 
 ## Evaluation
 
@@ -63,7 +64,7 @@ Each metric is reported with and without the diameter, to show what the measurem
 ```bash
 pip install -r requirements.txt
 python scripts/fetch_commons.py --out data/public      # ~100 CC0 photos + labels from file names
-export ANTHROPIC_API_KEY=...
+export GEMINI_API_KEY=...                              # or OPENROUTER_API_KEY / ANTHROPIC_API_KEY
 python scripts/annotate.py --data data/public          # one model call per photo, cached in readings.json
 python scripts/build_catalog.py --data data/public     # catalogue.json: one entry per Schjöth type
 python eval/run_eval.py --data data/public             # leave-one-out, no extra API calls
@@ -72,7 +73,18 @@ python app.py                                          # Gradio UI on http://loc
 pytest                                                 # unit tests, no network needed
 ```
 
-The model is set with `COINID_MODEL` (default `claude-sonnet-5-5`).
+### Model providers
+
+| provider | key variable | default model | cost |
+|---|---|---|---|
+| `gemini` | `GEMINI_API_KEY` | `gemini-3.8-flash` | free tier with rate limits |
+| `openrouter` | `OPENROUTER_API_KEY` | `qwen/qwen2.5-vl-72b-instruct:free` | free models, 50 requests/day without credits |
+| `anthropic` | `ANTHROPIC_API_KEY` | `claude-sonnet-5-5` | paid |
+
+The provider is picked from whichever key is set, or explicitly with `COINID_PROVIDER`; the model with
+`COINID_MODEL`. Claude uses forced tool calls for structured output; the OpenAI-compatible providers are
+asked for JSON and the reply is parsed defensively (one retry on invalid JSON). The evaluation script works
+with any provider, so they can be compared on the same photos.
 
 ## Data and licensing
 
@@ -119,4 +131,4 @@ app_file: app.py
 ---
 ```
 
-Users paste their own Anthropic API key; it is used for the request only and not stored.
+Users pick a provider and paste their own key; it is used for the request only and not stored.

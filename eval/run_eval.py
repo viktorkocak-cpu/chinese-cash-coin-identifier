@@ -80,8 +80,8 @@ def main():
     readings = json.loads((data / "readings.json").read_text(encoding="utf-8"))
     model = None
     if args.rerank:
-        from coinid.reader import ClaudeVision
-        model = ClaudeVision()
+        from coinid.providers import make_vision
+        model = make_vision()
 
     out_dir = Path(__file__).parent
     results = {}

@@ -83,11 +83,14 @@ class CoinReading:
     @classmethod
     def from_model(cls, raw: dict) -> "CoinReading":
         chars = {k: normalize_char(raw.get(k, "")) for k in ("top", "right", "bottom", "left")}
+        script = str(raw.get("script") or "").strip().lower().replace(" ", "_")
+        script = {"official": "li", "clerical": "li", "standard": "regular", "cursive": "grass"}.get(script, script)
+        metal = str(raw.get("metal") or "").strip().lower()
         r = cls(chars=chars,
-                script=None if raw.get("script") in (None, "unknown") else raw["script"],
-                metal=None if raw.get("metal") in (None, "unknown") else raw["metal"],
+                script=script if script in SCRIPTS else None,
+                metal=metal if metal in ("bronze", "iron", "lead") else None,
                 reverse=None if raw.get("reverse") in (None, "", "unknown") else raw["reverse"],
-                confidence=float(raw.get("confidence", 0)),
+                confidence=_float(raw.get("confidence")),
                 is_cash_coin=bool(raw.get("is_cash_coin", True)),
                 notes=raw.get("notes", "") or "",
                 model_pinyin=(raw.get("pinyin") or "").strip() or None)
@@ -130,8 +133,15 @@ class CoinReading:
                     break
 
 
+def _float(x) -> float:
+    try:
+        return max(0.0, min(1.0, float(x)))
+    except (TypeError, ValueError):
+        return 0.0
+
+
 def normalize_char(ch: str) -> str:
-    ch = (ch or "").strip()[:1]
+    ch = str(ch or "").strip()[:1]
     return HANZI_VARIANTS.get(ch, ch)
 
 

@@ -3,7 +3,8 @@
     python app.py
 Environment:
     COINID_CATALOG   catalogue JSON (default: data/public/catalog.json)
-    ANTHROPIC_API_KEY  optional; users can also paste their own key in the UI
+    GEMINI_API_KEY / OPENROUTER_API_KEY / ANTHROPIC_API_KEY   optional; users can also paste a key in the UI
+    COINID_PROVIDER  gemini | openrouter | anthropic (default: whichever key is set)
 """
 from __future__ import annotations
 
@@ -12,7 +13,7 @@ from pathlib import Path
 
 import gradio as gr
 
-from coinid import Catalog, ClaudeVision, identify
+from coinid import Catalog, identify, make_vision
 
 CATALOG_PATH = Path(os.environ.get("COINID_CATALOG", "data/public/catalog.json"))
 ASK_TEXT = {
@@ -31,15 +32,16 @@ def load_catalog():
 CATALOG = load_catalog()
 
 
-def run(obverse, reverse, diameter, api_key, rerank):
+def run(obverse, reverse, diameter, api_key, rerank, provider="auto"):
     if CATALOG is None:
         return f"Catalogue not found at `{CATALOG_PATH}`. Run the data pipeline first (see README).", []
     if obverse is None:
         return "Upload a photo of the obverse.", []
-    key = api_key or os.environ.get("ANTHROPIC_API_KEY")
-    if not key:
-        return "Paste an Anthropic API key (it is used for this request only and not stored).", []
-    model = ClaudeVision(api_key=key)
+    try:
+        model = make_vision(None if provider == "auto" else provider, api_key=api_key or None)
+    except Exception as e:
+        return (f"{e}. Paste an API key (Gemini and OpenRouter have free tiers); "
+                "it is used for this request only and not stored."), []
     try:
         res = identify(model, CATALOG, obverse, reverse, diameter or None, rerank=rerank)
     except Exception as e:  # surface API errors to the user
@@ -90,12 +92,13 @@ with gr.Blocks(title="Chinese cash coin identifier") as demo:
         rev = gr.Image(type="pil", label="Reverse (optional)")
     with gr.Row():
         diam = gr.Number(label="Diameter in mm (optional, helps a lot)", precision=1)
-        key = gr.Textbox(label="Anthropic API key", type="password", placeholder="sk-ant-…")
+        prov = gr.Dropdown(["auto", "gemini", "openrouter", "anthropic"], value="auto", label="Model provider")
+        key = gr.Textbox(label="API key (optional if set in the environment)", type="password")
         rr = gr.Checkbox(value=True, label="Visual re-rank of close candidates")
     btn = gr.Button("Identify", variant="primary")
     out_md = gr.Markdown()
     out_gal = gr.Gallery(label="Reference photos of the candidates", columns=3, height=320)
-    btn.click(run, [obv, rev, diam, key, rr], [out_md, out_gal])
+    btn.click(run, [obv, rev, diam, key, rr, prov], [out_md, out_gal])
 
 if __name__ == "__main__":
     demo.launch()

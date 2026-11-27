@@ -197,7 +197,7 @@ def test_app_run_with_fake_model(monkeypatch, tmp_path, img):
         def __init__(self, api_key=None):
             super().__init__(YUAN_FENG)
             self.usage = {"calls": 1, "input_tokens": 0, "output_tokens": 0}
-    monkeypatch.setattr(app, "ClaudeVision", Fake)
+    monkeypatch.setattr(app, "make_vision", lambda *a, **k: Fake())
     md, gallery = app.run(Image.open(img), None, 25.5, "test-key", True)
     assert "S-547" in md and "元豐通寶" in md
     assert len(gallery) == 1
@@ -241,3 +241,55 @@ def test_many_ties_get_text_shortlist_then_visual(img, tmp_path):
     assert res.tied == 20 and "too_many_ties" in res.ask_for
     assert model.choose_calls == 2                      # text shortlist + visual
     assert res.top(1)[0].entry.id == "H22.215"
+
+
+# ---------- OpenAI-compatible providers (free tiers) ----------
+
+class _Resp:
+    def __init__(self, text):
+        from types import SimpleNamespace as NS
+        self.choices = [NS(message=NS(content=text))]
+        self.usage = NS(prompt_tokens=100, completion_tokens=20)
+
+
+class _FakeOpenAI:
+    def __init__(self, replies):
+        from types import SimpleNamespace as NS
+        self.replies, self.sent = list(replies), []
+        self.chat = NS(completions=NS(create=self._create))
+
+    def _create(self, **kw):
+        self.sent.append(kw)
+        return _Resp(self.replies.pop(0))
+
+
+def test_openai_compat_reader_parses_fenced_json(img):
+    from coinid.providers import OpenAICompatVision
+    reply = 'Sure!\n```json\n{"is_cash_coin": true, "top": "元", "right": "豐", "bottom": "通", "left": "寶", ' \
+            '"pinyin": "Yuan Feng tong bao", "script": "Running", "metal": "bronze", "reverse": "unknown", ' \
+            '"confidence": "0.8"}\n```'
+    fake = _FakeOpenAI(["not json", reply])           # first reply broken -> one retry
+    model = OpenAICompatVision("k", "http://x", "m", client=fake)
+    res = identify(model, _catalog(), img, rerank=False)
+    assert res.reading.script == "running" and res.reading.confidence == 0.8
+    assert res.top(1)[0].entry.id == "S-547"
+    assert model.usage["calls"] == 2
+    assert fake.sent[0]["messages"][0]["content"][0]["type"] == "image_url"
+
+
+def test_openai_compat_choose_keeps_only_valid_ids():
+    from coinid.providers import OpenAICompatVision
+    fake = _FakeOpenAI(['{"ranking": ["B", "Z", "A"]}'])
+    model = OpenAICompatVision("k", "http://x", "m", client=fake)
+    assert model.choose([b""], [("A", [], "a"), ("B", [], "b"), ("C", [], "c")]) == ["B", "A", "C"]
+
+
+def test_make_vision_picks_provider_from_env(monkeypatch):
+    from coinid.providers import OpenAICompatVision, make_vision
+    for k in ("COINID_PROVIDER", "GEMINI_API_KEY", "OPENROUTER_API_KEY", "ANTHROPIC_API_KEY", "COINID_MODEL"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("GEMINI_API_KEY", "g")
+    m = make_vision()
+    assert isinstance(m, OpenAICompatVision) and m.model.startswith("gemini")
+    with pytest.raises(ValueError):
+        make_vision("openrouter")
