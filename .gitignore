@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+.env
+.venv/
+# private catalogues and source books never go into the repo
+data/private/
+*.pdf
+# per-query eval output (results.md is kept)
+eval/results_*.csv

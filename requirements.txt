@@ -1,0 +1,5 @@
+anthropic>=0.40
+pillow>=10
+requests>=2.31
+gradio>=4.44
+pytest>=8
