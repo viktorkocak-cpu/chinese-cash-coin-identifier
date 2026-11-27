@@ -119,7 +119,7 @@ class FakeVision:
 
     def choose(self, query_images, candidates):
         self.choose_calls += 1
-        ids = [c for c, _ in candidates]
+        ids = [c[0] for c in candidates]
         return [i for i in (self.ranking or []) if i in ids] + [i for i in ids if i not in (self.ranking or [])]
 
 
@@ -201,3 +201,43 @@ def test_app_run_with_fake_model(monkeypatch, tmp_path, img):
     md, gallery = app.run(Image.open(img), None, 25.5, "test-key", True)
     assert "S-547" in md and "元豐通寶" in md
     assert len(gallery) == 1
+
+
+# ---------- general catalogues (any dynasty, inscription stored as one pinyin string) ----------
+
+def test_similarity_tolerates_one_bad_syllable():
+    from coinid.retrieve import inscription_similarity
+    assert inscription_similarity("Yuan Feng tong bao", "Yuan Feng tong bao") == 1
+    assert inscription_similarity("Yuan Feng tong bao", "Yuan Feng yuan bao") == 0.75
+    assert inscription_similarity("Ban Liang", "Kai Yuan tong bao") == 0
+
+
+def test_model_pinyin_used_outside_northern_song():
+    cat = Catalog([CatalogEntry("H7.6", "Ban Liang", diameter_mm=35, description="Diameter 35 mm"),
+                   CatalogEntry("H7.7", "Ban Liang", diameter_mm=30),
+                   CatalogEntry("H14.1", "Kai Yuan tong bao")])
+    r = CoinReading.from_model(raw("", "半", "", "兩", script="seal") | {"pinyin": "Ban Liang"})
+    assert r.reign_pinyin is None and r.query_pinyin == "Ban Liang"
+    c = find_candidates(cat, r, diameter_mm=34.8)
+    assert [x.entry.id for x in c] == ["H7.6", "H7.7"]
+
+
+def test_mint_mark_on_reverse_separates_qing_coins():
+    cat = Catalog([CatalogEntry("H22.234", "Qian Long tong bao", reverse="Boo chiowan left and right. (The Board of Revenue)"),
+                   CatalogEntry("H22.277", "Qian Long tong bao", reverse="Boo guwang left and right. (Guangzhou, Guangdong)"),
+                   CatalogEntry("H22.351", "Qian Long tong bao", reverse="Boo je left and right. (Hangzhou, Zhejiang)")])
+    r = CoinReading.from_model(raw("乾", "寶", "隆", "通", "regular", reverse="Boo guwang") | {"pinyin": "Qian Long tong bao"})
+    assert find_candidates(cat, r)[0].entry.id == "H22.277"
+
+
+def test_many_ties_get_text_shortlist_then_visual(img, tmp_path):
+    Image.new("RGB", (16, 16)).save(tmp_path / "x.jpg")
+    entries = [CatalogEntry(f"H22.{i}", "Qian Long tong bao", description=f"variety {i}", images=["x.jpg"])
+               for i in range(200, 220)]
+    cat = Catalog(entries, root=tmp_path)
+    model = FakeVision(raw("乾", "寶", "隆", "通", "regular") | {"pinyin": "Qian Long tong bao"},
+                       ranking=["H22.215", "H22.207"])
+    res = identify(model, cat, img)
+    assert res.tied == 20 and "too_many_ties" in res.ask_for
+    assert model.choose_calls == 2                      # text shortlist + visual
+    assert res.top(1)[0].entry.id == "H22.215"

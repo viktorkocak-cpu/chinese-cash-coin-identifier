@@ -19,6 +19,8 @@ ASK_TEXT = {
     "diameter": "Measure the diameter: the top candidates differ mainly in size.",
     "reverse_photo": "Add a photo of the reverse: the top candidates differ in reverse marks.",
     "clearer_obverse_photo": "The inscription was hard to read: try a sharper, evenly lit photo of the obverse.",
+    "too_many_ties": "Many catalogue entries share this inscription; the list below is only a sample. "
+                     "A reverse photo (mint mark) and the diameter narrow it down.",
 }
 
 
@@ -47,16 +49,25 @@ def run(obverse, reverse, diameter, api_key, rerank):
     md = ["### Reading",
           f"**Characters** (top / right / bottom / left): {' / '.join(r.chars[k] or '?' for k in ('top', 'right', 'bottom', 'left'))}",
           f"**Inscription:** {r.inscription or '—'} ({r.reading_order or 'order not resolved'})",
-          f"**Era:** {r.reign_pinyin or 'not identified'} · **script:** {r.script or '?'} · "
+          f"**Read as:** {r.query_pinyin or 'not identified'} · **script:** {r.script or '?'} · "
           f"**metal:** {r.metal or '?'} · **confidence:** {r.confidence:.2f}"]
     if r.notes:
         md.append(f"_Model notes: {r.notes}_")
-    md.append("### Candidates")
+    md.append("### Candidates" + (f" (top of {res.tied} equally good matches)" if res.tied > 3 else ""))
     gallery = []
     for i, c in enumerate(res.candidates, 1):
         e = c.entry
+        extra = []
+        if e.description:
+            extra.append(e.description)
+        if e.reverse:
+            extra.append(f"rev: {e.reverse}")
+        for k in ("rarity", "book_page"):
+            if e.refs.get(k) is not None:
+                extra.append(f"{k.replace('_', ' ')} {e.refs[k]}")
         md.append(f"{i}. **{e.id}** — {e.inscription_pinyin or '?'}, {e.script or '?'} script, "
                   f"{e.diameter_mm or '?'} mm, {e.emperor or ''} {'-'.join(map(str, e.years or ()))} "
+                  f"{'· ' + '; '.join(extra) if extra else ''} "
                   f"· score {c.score:.1f} ({', '.join(c.reasons) or 'weak match'})")
         for p in CATALOG.image_paths(e)[:1]:
             src = e.source or {}

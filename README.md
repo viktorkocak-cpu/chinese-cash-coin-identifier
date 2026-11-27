@@ -82,7 +82,8 @@ The model is set with `COINID_MODEL` (default `claude-sonnet-5-5`).
 - **Era table** (`coinid/reign_titles.py`): historical facts compiled for this project.
 - **No content from copyrighted catalogues is included.** If you own a reference book, you can build a
   private catalogue in the same JSON schema (`coinid/catalog.py`) and point the app at it with
-  `COINID_CATALOG=path/to/catalog.json`. `data/private/` is git-ignored.
+  `COINID_CATALOG=path/to/catalog.json`. `data/private/` is git-ignored. Retrieval matches on the pinyin of the
+  inscription, so a private catalogue can cover any dynasty, not only the Northern Song.
 - Code: MIT licence.
 
 ## Limitations

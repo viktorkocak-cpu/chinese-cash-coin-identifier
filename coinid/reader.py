@@ -32,12 +32,16 @@ READ_TOOL = {
             "right": {"type": "string", "description": "Character to the right of the hole (viewer's right)."},
             "bottom": {"type": "string", "description": "Character below the hole."},
             "left": {"type": "string", "description": "Character to the left of the hole."},
+            "pinyin": {"type": "string",
+                       "description": "Pinyin of the obverse inscription in its normal reading order, syllables separated "
+                                      "by spaces, e.g. 'Kai Yuan tong bao' or 'Ban Liang'. '' if unsure."},
             "script": {"type": "string", "enum": list(SCRIPTS) + ["unknown"],
                        "description": "Calligraphic style of the obverse inscription."},
             "metal": {"type": "string", "enum": ["bronze", "iron", "unknown"]},
             "reverse": {"type": "string",
                         "description": "Reverse description if a reverse photo is given: 'plain', or marks such as "
-                                       "'crescent above', 'dot below', or characters with position. 'unknown' if no reverse."},
+                                       "'crescent above', 'dot below', or characters with position. Manchu mint marks: give "
+                                       "the standard transliteration, e.g. 'Boo chiowan left and right'. 'unknown' if no reverse."},
             "confidence": {"type": "number", "description": "0-1, confidence that all four characters are read correctly."},
             "notes": {"type": "string", "description": "Anything unusual: damage, possible fake, unclear characters."},
         },
@@ -56,7 +60,7 @@ READ_PROMPT = (
 
 class VisionModel(Protocol):
     def read(self, images: list[bytes]) -> dict: ...
-    def choose(self, query_images: list[bytes], candidates: list[tuple[str, list[bytes]]]) -> list[str]: ...
+    def choose(self, query_images: list[bytes], candidates: list[tuple[str, list[bytes], str]]) -> list[str]: ...
 
 
 @dataclass
@@ -68,6 +72,7 @@ class CoinReading:
     confidence: float
     is_cash_coin: bool = True
     notes: str = ""
+    model_pinyin: str | None = None
     # derived
     reign_pinyin: str | None = None
     suffix: str | None = None
@@ -84,9 +89,17 @@ class CoinReading:
                 reverse=None if raw.get("reverse") in (None, "", "unknown") else raw["reverse"],
                 confidence=float(raw.get("confidence", 0)),
                 is_cash_coin=bool(raw.get("is_cash_coin", True)),
-                notes=raw.get("notes", "") or "")
+                notes=raw.get("notes", "") or "",
+                model_pinyin=(raw.get("pinyin") or "").strip() or None)
         r.resolve()
         return r
+
+    @property
+    def query_pinyin(self) -> str | None:
+        """Inscription used for retrieval: rule-based Northern Song reading if available, else the model's pinyin."""
+        if self.reign_pinyin and self.suffix:
+            return f"{self.reign_pinyin} {self.suffix}"
+        return self.model_pinyin or self.reign_pinyin
 
     def resolve(self) -> None:
         """Try both reading orders and keep the one that forms a known era name."""
@@ -165,16 +178,19 @@ class ClaudeVision:
         self._track(resp)
         return next(b.input for b in resp.content if b.type == "tool_use")
 
-    def choose(self, query_images: list[bytes], candidates: list[tuple[str, list[bytes]]]) -> list[str]:
-        """Visual re-rank: show the query and candidate reference photos, get an ordering of candidate ids."""
-        ids = [cid for cid, _ in candidates]
+    def choose(self, query_images: list[bytes], candidates: list[tuple[str, list[bytes], str]]) -> list[str]:
+        """Visual re-rank: show the query and candidate reference images, get an ordering of candidate ids."""
+        ids = [cid for cid, _, _ in candidates]
         content = [{"type": "text", "text": "QUERY COIN (obverse, then reverse if present):"}]
         content += [_img_block(b) for b in query_images]
-        for cid, imgs in candidates:
-            content.append({"type": "text", "text": f"CANDIDATE {cid}:"})
+        for cid, imgs, text in candidates:
+            content.append({"type": "text", "text": f"CANDIDATE {cid}: {text}".strip()})
             content += [_img_block(b) for b in imgs[:2]]
+        if not any(imgs for _, imgs, _ in candidates):
+            content.append({"type": "text", "text": "(No reference images in this round: judge from the descriptions.)"})
         content.append({"type": "text", "text": (
-            "All candidates share the same inscription. Compare calligraphy details (stroke shapes, character size "
+            "Candidates share (nearly) the same inscription. Reference images may be photos or black-and-white ink "
+            "rubbings, so ignore colour and patina. Use the candidate descriptions too. Compare calligraphy details (stroke shapes, character size "
             "and spacing, rim width, hole size, reverse marks) and rank the candidates from most to least similar "
             "to the query coin. Call the rank_candidates tool.")})
         tool = {"name": "rank_candidates", "description": "Rank candidate ids by visual similarity.",
